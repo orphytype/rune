@@ -30,8 +30,8 @@ fn grade_spv_archive_and_table_are_valid_and_sorted() {
 
     assert_eq!(
         spv_archive::table::ENTRIES.len(),
-        4,
-        "expected 4 precompiled grade SPIR-V shaders (pass_single, pass_lut, pass_dual, pass_external)"
+        14,
+        "expected 14 precompiled grade SPIR-V entry-point modules (pass_single, pass_lut, pass_dual, pass_external)"
     );
     for pair in spv_archive::table::ENTRIES.windows(2) {
         assert!(
@@ -51,14 +51,14 @@ fn grade_spv_archive_and_table_are_valid_and_sorted() {
     spv_archive::register_builtin_library();
     spv_archive::register_builtin_library();
     rune_gpu::register_builtin_spv_library(spv_archive::LIBRARY, spv_archive::table::ENTRIES);
-    for (label, wgsl) in [
-        ("grade pass_single.wgsl", PASS_SINGLE_WGSL),
-        ("grade pass_lut.wgsl", PASS_LUT_WGSL),
-        ("grade pass_dual.wgsl", PASS_DUAL_WGSL),
-        ("grade pass_external.wgsl", PASS_EXTERNAL_WGSL),
+    for (label, wgsl, entry_point) in [
+        ("grade pass_single.wgsl", PASS_SINGLE_WGSL, "fs_blit"),
+        ("grade pass_lut.wgsl", PASS_LUT_WGSL, "fs_lut_trilinear"),
+        ("grade pass_dual.wgsl", PASS_DUAL_WGSL, "fs_ingest"),
+        ("grade pass_external.wgsl", PASS_EXTERNAL_WGSL, "fs_external"),
     ] {
         assert!(
-            rune_gpu::lookup_builtin_spv(wgsl).is_some(),
+            rune_gpu::lookup_builtin_spv(wgsl, entry_point).is_some(),
             "{label} must resolve via lookup_builtin_spv after registration"
         );
     }

@@ -182,7 +182,7 @@ fn vulkan_custom_hook_compiles_non_builtin_wgsl_with_overrides() {
         }
         @fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(SCALE, 0.0, 0.0, 1.0); }
     "#;
-    assert!(crate::builtin_spv::lookup_builtin_spv(custom).is_none());
+    assert!(crate::builtin_spv::lookup_builtin_spv(custom, "fs").is_none());
     let resp = (table.emit_spv)(&SpvEmitRequest {
         source: custom,
         constants: &[("SCALE", 2.0)],

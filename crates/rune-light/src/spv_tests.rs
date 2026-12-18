@@ -18,7 +18,7 @@ fn light_spv_archive_and_table_are_valid_and_sorted() {
         "light_vulkan.spv payload hash must match ARCHIVE_BLAKE3"
     );
 
-    assert_eq!(spv::table::ENTRIES.len(), 10, "expected 10 precompiled rune-light SPIR-V shaders");
+    assert_eq!(spv::table::ENTRIES.len(), 14, "expected 14 precompiled rune-light SPIR-V entry-point modules");
     for pair in spv::table::ENTRIES.windows(2) {
         assert!(pair[0].key < pair[1].key, "rune-light SPV ENTRIES must be strictly sorted");
     }

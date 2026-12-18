@@ -18,8 +18,8 @@ fn surface_spv_archive_and_table_are_valid_and_sorted() {
 
     assert_eq!(
         spv::table::ENTRIES.len(),
-        3,
-        "expected 3 precompiled surface SPIR-V shaders (video + 2 dmabuf)"
+        7,
+        "expected 7 precompiled surface SPIR-V entry-point modules (video + 2 dmabuf)"
     );
     for pair in spv::table::ENTRIES.windows(2) {
         assert!(pair[0].key < pair[1].key, "surface SPV ENTRIES must be strictly sorted");
@@ -36,13 +36,13 @@ fn surface_spv_archive_and_table_are_valid_and_sorted() {
     spv::register_builtin_library();
     spv::register_builtin_library();
     rune_gpu::register_builtin_spv_library(spv::LIBRARY, spv::table::ENTRIES);
-    for (label, wgsl) in [
-        ("video.wgsl", include_str!("video.wgsl")),
-        ("dmabuf ALPHA_FILL_WGSL", dmabuf_format::ALPHA_FILL_WGSL),
-        ("dmabuf SWAP_RB_WGSL", dmabuf_format::SWAP_RB_WGSL),
+    for (label, wgsl, entry_point) in [
+        ("video.wgsl", include_str!("video.wgsl"), "fs"),
+        ("dmabuf ALPHA_FILL_WGSL", dmabuf_format::ALPHA_FILL_WGSL, "fs_alpha_one"),
+        ("dmabuf SWAP_RB_WGSL", dmabuf_format::SWAP_RB_WGSL, "fs_swap_rb"),
     ] {
         assert!(
-            rune_gpu::lookup_builtin_spv(wgsl).is_some(),
+            rune_gpu::lookup_builtin_spv(wgsl, entry_point).is_some(),
             "{label} must resolve via lookup_builtin_spv after registration"
         );
     }

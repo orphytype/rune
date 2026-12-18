@@ -514,23 +514,13 @@ impl Device {
     pub fn create_shader_module(&self, desc: ShaderModuleDescriptor<'_>) -> ShaderModule {
         match desc.source {
             ShaderSource::Wgsl(src) => {
+                // Resolve per stage at pipeline creation: built-in SPIR-V archives hold one
+                // entry point per module, and a module may feed both vertex and fragment stages
+                // with different entry points.
                 let wgsl_source: Arc<str> = Arc::from(src.as_ref());
-                match self.0.create_shader_wgsl(&src) {
-                    Ok(m) => ShaderModule {
-                        raw: Some(Arc::new(m)),
-                        wgsl_source: Some(wgsl_source),
-                    },
-                    Err(err) => {
-                        // Override-specialized built-ins may only exist as specialized variants in
-                        // `builtin_spv`; retain `wgsl_source` so pipeline creation can resolve
-                        // `compilation_options.constants`, while reporting missing base entries if
-                        // no variant exists either.
-                        resources::report_vk_error(&self.0.shared.error_hub, &err);
-                        ShaderModule {
-                            raw: None,
-                            wgsl_source: Some(wgsl_source),
-                        }
-                    }
+                ShaderModule {
+                    raw: None,
+                    wgsl_source: Some(wgsl_source),
                 }
             }
             _ => {
@@ -554,19 +544,18 @@ impl Device {
         }
     }
 
-    fn resolve_specialized_module(
+    fn resolve_stage_module(
         &self,
         module: &ShaderModule,
         constants: &[(&str, f64)],
+        entry_point: &str,
     ) -> Option<Arc<super::pipeline::VulkanShaderModule>> {
-        if !constants.is_empty() {
-            if let Some(wgsl) = module.wgsl_source.as_deref() {
-                match self.0.create_shader_wgsl_with_constants(wgsl, constants) {
-                    Ok(specialized) => return Some(Arc::new(specialized)),
-                    Err(err) => {
-                        resources::report_vk_error(&self.0.shared.error_hub, &err);
-                        return None;
-                    }
+        if let Some(wgsl) = module.wgsl_source.as_deref() {
+            match self.0.create_shader_wgsl_stage(wgsl, constants, entry_point) {
+                Ok(resolved) => return Some(Arc::new(resolved)),
+                Err(err) => {
+                    resources::report_vk_error(&self.0.shared.error_hub, &err);
+                    return None;
                 }
             }
         }
@@ -583,9 +572,11 @@ impl Device {
                 .report_validation("RenderPipeline requires an explicit layout");
             return RenderPipeline::new(None, saved_layouts);
         };
-        let Some(vs_arc) = self.resolve_specialized_module(
+        let vs_entry = desc.vertex.entry_point.unwrap_or("vs_main");
+        let Some(vs_arc) = self.resolve_stage_module(
             desc.vertex.module,
             desc.vertex.compilation_options.constants,
+            vs_entry,
         ) else {
             self.0
                 .shared
@@ -594,16 +585,23 @@ impl Device {
             return RenderPipeline::new(None, saved_layouts);
         };
         let fs_arc = match &desc.fragment {
-            Some(f) => match self.resolve_specialized_module(f.module, f.compilation_options.constants) {
-                Some(m) => Some(m),
-                None => {
-                    self.0
-                        .shared
-                        .error_hub
-                        .report_validation("RenderPipeline requires a valid fragment shader module");
-                    return RenderPipeline::new(None, saved_layouts);
+            Some(f) => {
+                let fs_entry = f.entry_point.unwrap_or("fs_main");
+                match self.resolve_stage_module(
+                    f.module,
+                    f.compilation_options.constants,
+                    fs_entry,
+                ) {
+                    Some(m) => Some(m),
+                    None => {
+                        self.0
+                            .shared
+                            .error_hub
+                            .report_validation("RenderPipeline requires a valid fragment shader module");
+                        return RenderPipeline::new(None, saved_layouts);
+                    }
                 }
-            },
+            }
             None => None,
         };
         let vs = vs_arc.as_ref();
@@ -638,7 +636,7 @@ impl Device {
             .unwrap_or_default();
         let raw_desc = RenderPipelineDesc {
             layout,
-            vertex_entry: desc.vertex.entry_point.unwrap_or("vs_main"),
+            vertex_entry: vs_entry,
             fragment_entry: desc.fragment.as_ref().map(|f| f.entry_point.unwrap_or("fs_main")),
             vertex_buffers: &vbs,
             targets: &targets,
@@ -666,9 +664,11 @@ impl Device {
                 .report_validation("ComputePipeline requires an explicit layout");
             return ComputePipeline { raw: None, layouts: saved_layouts };
         };
-        let Some(module_arc) = self.resolve_specialized_module(
+        let entry_point = desc.entry_point.unwrap_or("main");
+        let Some(module_arc) = self.resolve_stage_module(
             desc.module,
             desc.compilation_options.constants,
+            entry_point,
         ) else {
             self.0
                 .shared
@@ -679,7 +679,7 @@ impl Device {
         let module = module_arc.as_ref();
         let raw_desc = ComputePipelineDesc {
             layout,
-            entry_point: desc.entry_point.unwrap_or("main"),
+            entry_point,
             cache: desc.cache.and_then(|c| c.raw.as_deref()),
         };
         match self.0.create_compute_pipeline(&raw_desc, module) {

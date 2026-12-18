@@ -634,18 +634,17 @@ impl VulkanDevice {
         VulkanShaderModule::from_spv_bytes(&self.shared, bytes)
     }
 
-    /// Creates a shader module from WGSL via `builtin_spv` or the registered `wgsl_hooks` table.
-    pub fn create_shader_wgsl(&self, wgsl: &str) -> Result<VulkanShaderModule, VulkanError> {
-        self.create_shader_wgsl_with_constants(wgsl, &[])
-    }
-
-    /// Same as [`Self::create_shader_wgsl`] with optional pipeline override `constants`.
-    pub fn create_shader_wgsl_with_constants(
+    /// Creates a single-entry-point shader module from WGSL via `builtin_spv` or the
+    /// registered `wgsl_hooks` table.
+    pub fn create_shader_wgsl_stage(
         &self,
         wgsl: &str,
         constants: &[(&str, f64)],
+        entry_point: &str,
     ) -> Result<VulkanShaderModule, VulkanError> {
-        if let Some(words) = crate::builtin_spv::lookup_builtin_spv_with_constants(wgsl, constants) {
+        if let Some(words) =
+            crate::builtin_spv::lookup_builtin_spv_with_constants(wgsl, entry_point, constants)
+        {
             return Ok(VulkanShaderModule::from_spv(&self.shared, words)?);
         }
         #[cfg(feature = "wgsl-compiler")]
@@ -655,7 +654,11 @@ impl VulkanDevice {
                     "WGSL source not found in precompiled builtin_spv archive (enable `wgsl-compiler` and call `register_wgsl_compiler()` for runtime compilation)",
                 ));
             };
-            let req = crate::wgsl_hooks::SpvEmitRequest { source: wgsl, constants, entry_point: None };
+            let req = crate::wgsl_hooks::SpvEmitRequest {
+                source: wgsl,
+                constants,
+                entry_point: Some(entry_point),
+            };
             match (table.emit_spv)(&req) {
                 Ok(resp) => Ok(VulkanShaderModule::from_spv(&self.shared, &resp.words)?),
                 Err(err) => Err(VulkanError::Shader(ShaderError::WgslCompile(err))),

@@ -194,23 +194,40 @@ fn every_builtin_shader_has_precompiled_spv() {
     let mut misses = 0usize;
     let mut missing_labels = Vec::new();
     let mut check_lookup = |label: &str, wgsl: &str| {
-        let Some(words) = rune_gpu::lookup_builtin_spv(wgsl) else {
+        let hash = rune_gpu::builtin_spv::source_hash(wgsl);
+        let prefix = format!("{}:", &hash.to_hex()[..32]);
+        let entries: Vec<&str> = all_table_keys
+            .iter()
+            .filter_map(|key| key.strip_prefix(&prefix))
+            .collect();
+        if entries.is_empty() {
             misses += 1;
             missing_labels.push(label.to_owned());
             return;
-        };
-        assert_eq!(words[0], rune_gpu::builtin_spv::SPIRV_MAGIC, "{label}: bad SPIR-V magic");
-        assert_eq!(
-            words[1],
-            rune_gpu::builtin_spv::SPIRV_VERSION_1_3,
-            "{label}: expected SPIR-V 1.3"
-        );
-        let sentinel = format!("b3:{}", rune_gpu::builtin_spv::source_hash(wgsl).to_hex());
-        assert_eq!(
-            rune_gpu::lookup_builtin_spv(&sentinel),
-            Some(words),
-            "{label}: b3 sentinel must resolve identically to raw WGSL"
-        );
+        }
+        for entry in entries {
+            let Some(words) = rune_gpu::lookup_builtin_spv(wgsl, entry) else {
+                misses += 1;
+                missing_labels.push(format!("{label}:{entry}"));
+                continue;
+            };
+            assert_eq!(
+                words[0],
+                rune_gpu::builtin_spv::SPIRV_MAGIC,
+                "{label}:{entry}: bad SPIR-V magic"
+            );
+            assert_eq!(
+                words[1],
+                rune_gpu::builtin_spv::SPIRV_VERSION_1_3,
+                "{label}:{entry}: expected SPIR-V 1.3"
+            );
+            let sentinel = format!("b3:{}", hash.to_hex());
+            assert_eq!(
+                rune_gpu::lookup_builtin_spv(&sentinel, entry),
+                Some(words),
+                "{label}:{entry}: b3 sentinel must resolve identically to raw WGSL"
+            );
+        }
     };
 
     let mut layer_blur_wgsl = None;
@@ -228,15 +245,33 @@ fn every_builtin_shader_has_precompiled_spv() {
     }
 
     let lb = layer_blur_wgsl.expect("layer_blur.wgsl in inventory");
+    let lb_hash = rune_gpu::builtin_spv::source_hash(&lb);
     for (mode, additive) in [(0.0, 0.0), (0.0, 1.0), (2.0, 0.0), (2.0, 1.0), (3.0, 0.0)] {
         let constants = [("MODE", mode), ("ADDITIVE", additive)];
-        let Some(words) = rune_gpu::lookup_builtin_spv_with_constants(&lb, &constants) else {
+        let prefix = format!(
+            "{}:",
+            rune_gpu::builtin_spv::variant_key(&lb_hash, &constants)
+        );
+        let entries: Vec<&str> = all_table_keys
+            .iter()
+            .filter_map(|key| key.strip_prefix(&prefix))
+            .collect();
+        if entries.is_empty() {
             misses += 1;
             missing_labels.push(format!("rune/layer_blur.wgsl ({constants:?})"));
             continue;
-        };
-        assert_eq!(words[0], rune_gpu::builtin_spv::SPIRV_MAGIC);
-        assert_eq!(words[1], rune_gpu::builtin_spv::SPIRV_VERSION_1_3);
+        }
+        for entry in entries {
+            let Some(words) =
+                rune_gpu::lookup_builtin_spv_with_constants(&lb, entry, &constants)
+            else {
+                misses += 1;
+                missing_labels.push(format!("rune/layer_blur.wgsl:{entry} ({constants:?})"));
+                continue;
+            };
+            assert_eq!(words[0], rune_gpu::builtin_spv::SPIRV_MAGIC);
+            assert_eq!(words[1], rune_gpu::builtin_spv::SPIRV_VERSION_1_3);
+        }
     }
 
     assert_eq!(
@@ -245,8 +280,8 @@ fn every_builtin_shader_has_precompiled_spv() {
     );
     assert_eq!(
         all_table_keys.len(),
-        72,
-        "expected 67 built-in shaders + 5 layer_blur override variants = 72 SPIR-V entries (71 unique)"
+        159,
+        "expected 67 built-in shaders plus 5 layer_blur override variants split into 159 entry-point SPIR-V modules"
     );
 }
 

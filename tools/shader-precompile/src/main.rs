@@ -594,6 +594,7 @@ fn validate_spirv_roundtrip(
     label: &str,
     expected_entries: &BTreeSet<(naga::ShaderStage, String)>,
     expected_bindings: &BTreeSet<(u32, u32)>,
+    require_binding_presence: bool,
     words: &[u32],
     spirv_val_bin: Option<&str>,
 ) -> Result<(), String> {
@@ -647,7 +648,7 @@ fn validate_spirv_roundtrip(
             ));
         }
     }
-    if expected_bindings.is_empty() != rt_bindings.is_empty() {
+    if require_binding_presence && expected_bindings.is_empty() != rt_bindings.is_empty() {
         return Err(format!(
             "{label}: binding presence mismatch: expected {expected_bindings:?}, got {rt_bindings:?}"
         ));
@@ -690,21 +691,35 @@ fn compile_shader_spec(
             .validate(&module)
             .map_err(|e| format!("{label}: WGSL validation failed: {e}"))?;
 
-        let expected_entries = collect_entry_points(&module);
         let expected_bindings = collect_bindings(&module);
+        let entry_points: Vec<(naga::ShaderStage, String)> = module
+            .entry_points
+            .iter()
+            .map(|ep| (ep.stage, ep.name.clone()))
+            .collect();
 
-        let mut words = spv::write_vec(&module, &info, options, None)
-            .map_err(|e| format!("{label}: spv::write_vec failed: {e:?}"))?;
+        for (stage, entry_name) in entry_points {
+            let entry_key = format!("{key}:{entry_name}");
+            let entry_label = format!("{label}:{entry_name}");
+            let pipeline_options = spv::PipelineOptions {
+                shader_stage: stage,
+                entry_point: entry_name.clone(),
+            };
+            let mut words = spv::write_vec(&module, &info, options, Some(&pipeline_options))
+                .map_err(|e| format!("{entry_label}: spv::write_vec failed: {e:?}"))?;
 
-        spirv_fix::sanitize_vulkan_array_strides(&mut words)?;
-        validate_spirv_roundtrip(
-            &label,
-            &expected_entries,
-            &expected_bindings,
-            &words,
-            spirv_val_bin,
-        )?;
-        compiled.push(CompiledEntry { key, label, words });
+            spirv_fix::sanitize_vulkan_array_strides(&mut words)?;
+            let expected_entries = BTreeSet::from([(stage, entry_name)]);
+            validate_spirv_roundtrip(
+                &entry_label,
+                &expected_entries,
+                &expected_bindings,
+                false,
+                &words,
+                spirv_val_bin,
+            )?;
+            compiled.push(CompiledEntry { key: entry_key, label: entry_label, words });
+        }
     }
     Ok(compiled)
 }
@@ -1096,6 +1111,7 @@ override INFERRED_FLAG = false;
             "pass_external",
             &collect_entry_points(&module),
             &collect_bindings(&module),
+            true,
             &words,
             spirv_val,
         )

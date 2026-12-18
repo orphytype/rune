@@ -150,8 +150,10 @@ impl AlignedSpv<[u8]> {
 
 /// Sorted lookup entry pointing into a word-aligned `.spv` archive.
 ///
-/// `key` is the 32-hex-char BLAKE3 prefix of normalized LF WGSL (for base shader lookups) or
-/// `"<32-hex>|k1=v1,k2=v2"` (for override-specialized variants such as `layer_blur.wgsl`).
+/// `key` is `"<32-hex>:<entry_point>"` (base shader lookup) or
+/// `"<32-hex>|k1=v1,k2=v2:<entry_point>"` (override-specialized variants such as
+/// `layer_blur.wgsl`). Each module contains exactly one entry point, matching the
+/// single-entry-point workaround Adreno needs for direct Vulkan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuiltinSpvEntry {
     pub key: &'static str,
@@ -341,7 +343,25 @@ pub fn lookup_builtin_spv_key(key: &str) -> Option<&'static [u32]> {
     None
 }
 
-/// Looks up a precompiled SPIR-V 1.3 module by precomputed WGSL BLAKE3 `hash`.
+/// Canonical lookup key for `(hash, constants, entry_point)`.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    test,
+    feature = "test-shader-archives",
+))]
+pub fn stage_key(
+    hash: &rune_core::blake3::Hash,
+    constants: &[(&str, f64)],
+    entry_point: &str,
+) -> String {
+    let mut base = variant_key(hash, constants);
+    base.push(':');
+    base.push_str(entry_point);
+    base
+}
+
+/// Looks up a precompiled SPIR-V 1.3 module by precomputed WGSL BLAKE3 `hash` and `entry_point`.
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
@@ -349,13 +369,17 @@ pub fn lookup_builtin_spv_key(key: &str) -> Option<&'static [u32]> {
     feature = "test-shader-archives",
 ))]
 #[inline]
-pub fn lookup_builtin_spv_by_hash(hash: &rune_core::blake3::Hash) -> Option<&'static [u32]> {
-    let hex = hash.to_hex();
-    lookup_builtin_spv_key(&hex[..32])
+pub fn lookup_builtin_spv_by_hash(
+    hash: &rune_core::blake3::Hash,
+    entry_point: &str,
+) -> Option<&'static [u32]> {
+    let key = stage_key(hash, &[], entry_point);
+    lookup_builtin_spv_key(&key)
 }
 
-/// Looks up a precompiled SPIR-V 1.3 module by precomputed WGSL BLAKE3 `hash` and optional
-/// pipeline override `constants` (such as `layer_blur.wgsl`'s `MODE`/`ADDITIVE`).
+/// Looks up a precompiled SPIR-V 1.3 module by precomputed WGSL BLAKE3 `hash`, `entry_point`,
+/// and optional pipeline override `constants` (such as `layer_blur.wgsl`'s
+/// `MODE`/`ADDITIVE`).
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
@@ -364,17 +388,15 @@ pub fn lookup_builtin_spv_by_hash(hash: &rune_core::blake3::Hash) -> Option<&'st
 ))]
 pub fn lookup_builtin_spv_by_hash_with_constants(
     hash: &rune_core::blake3::Hash,
+    entry_point: &str,
     constants: &[(&str, f64)],
 ) -> Option<&'static [u32]> {
-    if constants.is_empty() {
-        return lookup_builtin_spv_by_hash(hash);
-    }
-    let key = variant_key(hash, constants);
+    let key = stage_key(hash, constants, entry_point);
     lookup_builtin_spv_key(&key)
 }
 
 /// Looks up a precompiled SPIR-V 1.3 module for `wgsl` (raw WGSL source or `"b3:<64-hex>"`
-/// sentinel).
+/// sentinel) and `entry_point`.
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
@@ -382,13 +404,13 @@ pub fn lookup_builtin_spv_by_hash_with_constants(
     feature = "test-shader-archives",
 ))]
 #[inline]
-pub fn lookup_builtin_spv(wgsl: &str) -> Option<&'static [u32]> {
+pub fn lookup_builtin_spv(wgsl: &str, entry_point: &str) -> Option<&'static [u32]> {
     let hash = source_hash(wgsl);
-    lookup_builtin_spv_by_hash(&hash)
+    lookup_builtin_spv_by_hash(&hash, entry_point)
 }
 
 /// Looks up a precompiled SPIR-V 1.3 module for `wgsl` (raw WGSL source or `"b3:<64-hex>"`
-/// sentinel) specialized with `constants`.
+/// sentinel), `entry_point`, and override `constants`.
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
@@ -398,10 +420,11 @@ pub fn lookup_builtin_spv(wgsl: &str) -> Option<&'static [u32]> {
 #[inline]
 pub fn lookup_builtin_spv_with_constants(
     wgsl: &str,
+    entry_point: &str,
     constants: &[(&str, f64)],
 ) -> Option<&'static [u32]> {
     let hash = source_hash(wgsl);
-    lookup_builtin_spv_by_hash_with_constants(&hash, constants)
+    lookup_builtin_spv_by_hash_with_constants(&hash, entry_point, constants)
 }
 
 /// Total number of failed precompiled SPIR-V lookups in this process.
@@ -432,10 +455,11 @@ mod stub {
     #[inline(always)] pub fn register_uber_spv_library() {}
     #[inline(always)] pub fn register_effects_spv_library() {}
     #[inline(always)] pub fn lookup_builtin_spv_key(_: &str) -> Option<&'static [u32]> { None }
-    #[inline(always)] pub fn lookup_builtin_spv_by_hash(_: &Hash) -> Option<&'static [u32]> { None }
-    #[inline(always)] pub fn lookup_builtin_spv_by_hash_with_constants(_: &Hash, _: &[(&str, f64)]) -> Option<&'static [u32]> { None }
-    #[inline(always)] pub fn lookup_builtin_spv(_: &str) -> Option<&'static [u32]> { None }
-    #[inline(always)] pub fn lookup_builtin_spv_with_constants(_: &str, _: &[(&str, f64)]) -> Option<&'static [u32]> { None }
+    #[inline(always)] pub fn lookup_builtin_spv_by_hash(_: &Hash, _: &str) -> Option<&'static [u32]> { None }
+    #[inline(always)] pub fn lookup_builtin_spv_by_hash_with_constants(_: &Hash, _: &str, _: &[(&str, f64)]) -> Option<&'static [u32]> { None }
+    #[inline(always)] pub fn lookup_builtin_spv(_: &str, _: &str) -> Option<&'static [u32]> { None }
+    #[inline(always)] pub fn lookup_builtin_spv_with_constants(_: &str, _: &str, _: &[(&str, f64)]) -> Option<&'static [u32]> { None }
+    #[inline(always)] pub fn stage_key(_: &Hash, _: &[(&str, f64)], _: &str) -> String { String::new() }
     #[doc(hidden)] #[inline(always)] pub fn spv_misses() -> usize { 0 }
 }
 #[cfg(not(any(

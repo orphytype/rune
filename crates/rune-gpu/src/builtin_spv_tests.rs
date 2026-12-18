@@ -25,7 +25,7 @@ fn flat_uber_and_effects_archives_are_word_aligned_sorted_and_valid_spirv() {
         spv_table::FLAT_ARCHIVE_BLAKE3,
         "builtin_flat_vulkan.spv payload hash must match FLAT_ARCHIVE_BLAKE3"
     );
-    assert_eq!(spv_table::FLAT_ENTRIES.len(), 2, "expected rect_fast + glyph_compact_unfaded");
+    assert_eq!(spv_table::FLAT_ENTRIES.len(), 4, "expected rect_fast + glyph_compact_unfaded vertex and fragment entries");
 
     for pair in spv_table::FLAT_ENTRIES.windows(2) {
         assert!(
@@ -111,21 +111,23 @@ fn flat_uber_and_effects_archives_are_word_aligned_sorted_and_valid_spirv() {
 fn mipmap_shader_resolves_via_raw_wgsl_crlf_and_b3_sentinel() {
     register_effects_spv_library();
     let wgsl = crate::mipmap::DOWNSAMPLE_WGSL;
-    let words = lookup_builtin_spv(wgsl).expect("mipmap DOWNSAMPLE_WGSL must resolve");
+    let entry_point = "fs_main";
+    let words = lookup_builtin_spv(wgsl, entry_point)
+        .expect("mipmap DOWNSAMPLE_WGSL must resolve");
     assert_eq!(words[0], SPIRV_MAGIC);
     assert_eq!(words[1], SPIRV_VERSION_1_3);
 
     // CRLF line endings must hash identically to LF.
     let crlf = wgsl.replace('\n', "\r\n");
-    assert_eq!(lookup_builtin_spv(&crlf), Some(words));
+    assert_eq!(lookup_builtin_spv(&crlf, entry_point), Some(words));
 
     // Pre-hashed `"b3:<64-hex>"` sentinel must resolve identically without raw WGSL text.
     let hash = source_hash(wgsl);
     let sentinel = format!("b3:{}", hash.to_hex());
     assert_eq!(parse_prebuilt_blake3(&sentinel), Some(hash));
-    assert_eq!(lookup_builtin_spv(&sentinel), Some(words));
-    assert_eq!(lookup_builtin_spv_by_hash(&hash), Some(words));
-    assert_eq!(lookup_builtin_spv_with_constants(&sentinel, &[]), Some(words));
+    assert_eq!(lookup_builtin_spv(&sentinel, entry_point), Some(words));
+    assert_eq!(lookup_builtin_spv_by_hash(&hash, entry_point), Some(words));
+    assert_eq!(lookup_builtin_spv_with_constants(&sentinel, entry_point, &[]), Some(words));
 }
 
 #[test]
@@ -167,7 +169,7 @@ fn register_builtin_spv_library_is_idempotent_and_validates_inputs() {
     let words = lookup_builtin_spv_key("ffffffffffffffffffffffffffffffff")
         .expect("registered dummy SPV entry must resolve");
     assert_eq!(words, &[SPIRV_MAGIC, SPIRV_VERSION_1_3, 0, 1, 0]);
-    assert!(lookup_builtin_spv("/* nonexistent shader */").is_none());
+    assert!(lookup_builtin_spv("/* nonexistent shader */", "fs_main").is_none());
 }
 
 #[test]
